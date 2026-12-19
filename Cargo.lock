@@ -1413,7 +1413,9 @@ dependencies = [
 name = "negative_harm"
 version = "0.1.0"
 dependencies = [
+ "crc32fast",
  "eframe",
+ "flate2",
  "rfd",
  "winresource",
 ]

@@ -1,5 +1,6 @@
 //! The parts of a song that matter for its pitches, with the byte position of
-//! everything that may have to be rewritten.
+//! everything that may have to be rewritten. For TabIt files, which have to be
+//! unpacked first, positions refer to the unpacked notes of a track instead.
 
 use std::ops::Range;
 
@@ -12,6 +13,9 @@ pub enum Version {
     Gp4,
     Gp500,
     Gp510,
+    /// The number is the version of the file format.
+    TabIt(u8),
+    PowerTab,
 }
 
 impl Version {

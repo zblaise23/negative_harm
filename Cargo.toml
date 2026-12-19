@@ -4,11 +4,13 @@ version = "0.1.0"
 edition = "2021"
 rust-version = "1.86"
 resolver = "3"
-description = "Applies negative harmony to Guitar Pro 1-5 files"
+description = "Applies negative harmony to Guitar Pro 1-5, Power Tab and TabIt files"
 license = "MIT"
 
 [dependencies]
+crc32fast = "1.5"
 eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow"] }
+flate2 = "1.1"
 rfd = "0.15"
 
 [target.'cfg(windows)'.build-dependencies]

@@ -1,9 +1,10 @@
-//! Produces the new file as a set of edits to the original bytes.
+//! Writes transformed notes into a copy of a Guitar Pro file.
 
 use std::ops::Range;
 
 use super::fingering::{BeatPlan, PlannedNote};
 use super::voice::{Voice, BEND_SEMITONE};
+use super::Output;
 use crate::harmony::mirror_key_signature;
 use crate::song::{Harmonic, KeySig, Note, NoteKind, Version};
 
@@ -12,18 +13,18 @@ struct Edit {
     bytes: Vec<u8>,
 }
 
-pub(super) struct Writer<'a> {
+/// A new file, as a set of changes to the original bytes.
+pub(super) struct Edits<'a> {
     data: &'a [u8],
-    version: Version,
     edits: Vec<Edit>,
 }
 
-impl<'a> Writer<'a> {
-    pub(super) fn new(data: &'a [u8], version: Version) -> Self {
-        Writer { data, version, edits: Vec::new() }
+impl<'a> Edits<'a> {
+    pub(super) fn new(data: &'a [u8]) -> Self {
+        Edits { data, edits: Vec::new() }
     }
 
-    fn edit(&mut self, range: Range<usize>, bytes: Vec<u8>) {
+    pub(super) fn add(&mut self, range: Range<usize>, bytes: Vec<u8>) {
         self.edits.push(Edit { range, bytes });
     }
 
@@ -41,8 +42,16 @@ impl<'a> Writer<'a> {
         out.extend_from_slice(&self.data[pos..]);
         out
     }
+}
 
-    pub(super) fn mirror_key_signatures(&mut self, key_sigs: &[KeySig], tonic: u8) {
+pub(super) struct Writer<'a> {
+    data: &'a [u8],
+    version: Version,
+    edits: Edits<'a>,
+}
+
+impl Output for Writer<'_> {
+    fn mirror_key_signatures(&mut self, key_sigs: &[KeySig], tonic: u8) {
         for k in key_sigs {
             let (acc, minor) = mirror_key_signature(k.accidentals, k.minor, tonic);
             let bytes = if k.wide { acc.to_le_bytes().to_vec() } else { vec![acc as i8 as u8] };
@@ -53,8 +62,7 @@ impl<'a> Writer<'a> {
         }
     }
 
-    /// Writes the planned notes of every beat in a voice.
-    pub(super) fn write_voice(&mut self, voice: &Voice, plans: &[BeatPlan]) {
+    fn write_voice(&mut self, voice: &Voice, plans: &[BeatPlan]) {
         for (bi, (beat, plan)) in voice.beats.iter().zip(plans).enumerate() {
             if let Some(chord) = &beat.chord {
                 // The diagram shows the old chord; drop it.
@@ -72,6 +80,20 @@ impl<'a> Writer<'a> {
             let bytes = self.notes(voice, bi, &plan.notes);
             self.edit(beat.notes_span.clone(), bytes);
         }
+    }
+
+    fn finish(self: Box<Self>) -> Vec<u8> {
+        self.edits.finish()
+    }
+}
+
+impl<'a> Writer<'a> {
+    pub(super) fn new(data: &'a [u8], version: Version) -> Self {
+        Writer { data, version, edits: Edits::new(data) }
+    }
+
+    fn edit(&mut self, range: Range<usize>, bytes: Vec<u8>) {
+        self.edits.add(range, bytes);
     }
 
     /// The string bit mask(s) and all notes of a beat.

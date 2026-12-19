@@ -1,4 +1,4 @@
-//! Converts every Guitar Pro file in a folder:
+//! Converts every supported file in a folder:
 //! cargo run --release --example batch -- <input folder> <output folder> [strict] [P|R|L|N|S|H]
 //! A letter selects a neo-Riemannian transformation instead of negative harmony.
 

@@ -1,13 +1,15 @@
-//! Reads Guitar Pro 1-5 files, recording the byte position of everything that
+//! Recognizes the supported formats, and reads Guitar Pro 1-5 files, recording the byte position of everything that
 //! depends on pitch. The rest of the file is only skipped over, so the writer
 //! can copy it through untouched.
 
+use crate::powertab;
 use crate::song::{
     Beat, Bend, Harmonic, KeySig, Note, NoteKind, Song, StoredFret, Track, Version,
 };
+use crate::tabit;
 
 /// File name extensions of the supported formats.
-pub const EXTENSIONS: [&str; 4] = ["gp5", "gp4", "gp3", "gtp"];
+pub const EXTENSIONS: [&str; 6] = ["gp5", "gp4", "gp3", "gtp", "ptb", "tbt"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParseError(pub String);
@@ -19,15 +21,15 @@ impl std::fmt::Display for ParseError {
 }
 impl std::error::Error for ParseError {}
 
-type Res<T> = Result<T, ParseError>;
+pub(crate) type Res<T> = Result<T, ParseError>;
 
-struct Reader<'a> {
-    data: &'a [u8],
-    pos: usize,
+pub(crate) struct Reader<'a> {
+    pub(crate) data: &'a [u8],
+    pub(crate) pos: usize,
 }
 
-impl Reader<'_> {
-    fn skip(&mut self, n: usize) -> Res<()> {
+impl<'a> Reader<'a> {
+    pub(crate) fn skip(&mut self, n: usize) -> Res<()> {
         match self.pos.checked_add(n) {
             Some(p) if p <= self.data.len() => {
                 self.pos = p;
@@ -39,24 +41,31 @@ impl Reader<'_> {
             ))),
         }
     }
-    fn u8(&mut self) -> Res<u8> {
+    pub(crate) fn bytes(&mut self, n: usize) -> Res<&'a [u8]> {
+        self.skip(n)?;
+        Ok(&self.data[self.pos - n..self.pos])
+    }
+    pub(crate) fn u8(&mut self) -> Res<u8> {
         self.skip(1)?;
         Ok(self.data[self.pos - 1])
     }
     fn i8(&mut self) -> Res<i32> {
         Ok(self.u8()? as i8 as i32)
     }
-    fn i16(&mut self) -> Res<i32> {
+    pub(crate) fn u16(&mut self) -> Res<u16> {
         self.skip(2)?;
         let b = &self.data[self.pos - 2..];
-        Ok(i16::from_le_bytes([b[0], b[1]]) as i32)
+        Ok(u16::from_le_bytes([b[0], b[1]]))
     }
-    fn i32(&mut self) -> Res<i32> {
+    fn i16(&mut self) -> Res<i32> {
+        Ok(self.u16()? as i16 as i32)
+    }
+    pub(crate) fn i32(&mut self) -> Res<i32> {
         self.skip(4)?;
         let b = &self.data[self.pos - 4..];
         Ok(i32::from_le_bytes([b[0], b[1], b[2], b[3]]))
     }
-    fn count(&mut self, what: &str, max: i32) -> Res<usize> {
+    pub(crate) fn count(&mut self, what: &str, max: i32) -> Res<usize> {
         let at = self.pos;
         let n = self.i32()?;
         if (0..=max).contains(&n) {
@@ -69,7 +78,7 @@ impl Reader<'_> {
     }
     /// Length byte followed by text stored in a field of `size` bytes, or in
     /// exactly as many bytes as needed when `size` is zero.
-    fn text(&mut self, size: usize) -> Res<String> {
+    pub(crate) fn text(&mut self, size: usize) -> Res<String> {
         let len = self.u8()? as usize;
         let field = if size > 0 { size } else { len };
         let start = self.pos;
@@ -78,6 +87,11 @@ impl Reader<'_> {
             .iter()
             .map(|&b| b as char)
             .collect())
+    }
+    /// Two length bytes followed by text.
+    pub(crate) fn short_text(&mut self) -> Res<String> {
+        let len = self.u16()? as usize;
+        Ok(self.bytes(len)?.iter().map(|&b| b as char).collect())
     }
     fn int_text(&mut self) -> Res<String> {
         let size = self.i32()?.saturating_sub(1).max(0) as usize;
@@ -97,13 +111,30 @@ pub fn parse(data: &[u8]) -> Res<Song> {
                 .into(),
         ));
     }
+    if data.starts_with(&[0x1F, 0x8B]) {
+        return Err(ParseError(
+            "This looks like a Power Tab Editor 2 file (.pt2). Only .ptb files from Power Tab 1.7 \
+             and 1.5 are supported."
+                .into(),
+        ));
+    }
+    if tabit::is_tabit(data) {
+        return Ok(tabit::TabIt::read(data)?.1);
+    }
+    if powertab::is_power_tab(data) {
+        return powertab::parse(data);
+    }
     let mut r = Reader { data, pos: 0 };
     let version = r
         .text(30)
         .ok()
         .and_then(|v| detect_version(&v))
         .ok_or_else(|| {
-            ParseError("This doesn't look like a Guitar Pro 1-5 file (.gtp, .gp3, .gp4, .gp5).".into())
+            ParseError(
+                "This doesn't look like a Guitar Pro 1-5 (.gtp, .gp3, .gp4, .gp5), Power Tab (.ptb) \
+                 or TabIt (.tbt) file."
+                    .into(),
+            )
         })?;
     let parser = Parser {
         r,
@@ -148,7 +179,7 @@ struct Parser<'a> {
 
 /// General MIDI programs without a definite pitch: woodblock, drums, reverse
 /// cymbal, and the sound effects.
-fn is_unpitched_program(program: i32) -> bool {
+pub(crate) fn is_unpitched_program(program: i32) -> bool {
     (115..=127).contains(&program)
 }
 

@@ -1,12 +1,16 @@
 # Negative Harmony for Guitar Pro
 
-A small desktop app that reharmonizes Guitar Pro tabs. Open a file, pick a style, and save a new tab with every pitched part transformed and re-fingered for the same tuning.
+A small desktop app that reharmonizes Guitar Pro, Power Tab and TabIt files. Open a file, pick a style, and save a new tab with every pitched part transformed and re-fingered for the same tuning.
 
-It offers negative harmony and six neo-Riemannian transformations, and reads Guitar Pro 1-5 files (`.gtp`, `.gp3`, `.gp4`, `.gp5`).
+It offers negative harmony and six neo-Riemannian transformations, and reads these formats:
+
+- Guitar Pro 1-5 (`.gtp`, `.gp3`, `.gp4`, `.gp5`)
+- Power Tab 1.5 and 1.7 (`.ptb`)
+- TabIt (`.tbt`)
 
 ## Usage
 
-1. Open a Guitar Pro file with the button, or drop it on the window.
+1. Open a file with the button, or drop it on the window.
 2. Choose a **style**.
 3. For negative harmony, check the **key center**. It is detected from the music, but you can change it.
 4. Choose a **register**:
@@ -45,6 +49,7 @@ These are mirrors too, but the axis follows the current chord instead of the key
 - Chord diagrams and fingering hints are removed, since they no longer apply.
 - Key signatures are updated for negative harmony if the file appears to use them. Neo-Riemannian styles leave them alone.
 - Percussion tracks are left unchanged.
+- In TabIt files, stop marks (`*`) are added where a note would otherwise ring on because the next one moved to another string.
 
 ## Building
 
@@ -86,7 +91,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ## Limitations
 
 - Guitar Pro 6 and newer files (`.gpx`, `.gp`) are not supported. Export them as `.gp5` first.
+- Power Tab 1.0 files and Power Tab Editor 2 files (`.pt2`) are not supported.
+- Power Tab's rhythm slashes are left as they are, including single notes written as slashes. The chord names above them are removed.
+- If several guitars share a Power Tab staff, the tuning of the first one is used.
+- Power Tab can't show a bend, release and second bend on one note. The second bend goes on the note tied to it, or is left out if there is none.
+- TabIt doesn't say how far a note marked `^` is bent, so those bends are left as they are.
 - Key and chord detection are estimates. Chords are reduced to major or minor triads, so ambiguous passages may not transform as you expect.
+
+## Credits
+
+The TabIt reader is based on Brenton Bostick's [description of the format](https://github.com/bostick/tabit-file-format). The layout of Power Tab files was learned from [Power Tab Editor 2](https://github.com/powertab/powertabeditor).
 
 ## License
 

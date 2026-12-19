@@ -79,8 +79,8 @@ impl App {
 
     fn pick_file(&mut self) {
         let picked = rfd::FileDialog::new()
-            .set_title("Open a Guitar Pro file")
-            .add_filter("Guitar Pro 1-5", &EXTENSIONS)
+            .set_title("Open a tab")
+            .add_filter("Guitar Pro 1-5, Power Tab, TabIt", &EXTENSIONS)
             .pick_file();
         if let Some(path) = picked {
             self.open(path);
@@ -98,7 +98,7 @@ impl App {
         };
         let mut dialog = rfd::FileDialog::new()
             .set_title("Save the harmonized file")
-            .add_filter("Guitar Pro", &[&ext])
+            .add_filter(format!(".{ext} file"), &[&ext])
             .set_file_name(format!("{stem} ({suffix}).{ext}"));
         if let Some(dir) = file.path.parent() {
             dialog = dialog.set_directory(dir);
@@ -171,7 +171,7 @@ impl eframe::App for App {
             ui.spacing_mut().button_padding = egui::vec2(12.0, 6.0);
             ui.heading("Negative Harmony for Guitar Pro");
 
-            if ui.button("Open Guitar Pro file...").clicked() {
+            if ui.button("Open tab...").clicked() {
                 self.pick_file();
             }
 
@@ -260,7 +260,7 @@ impl eframe::App for App {
                     self.save();
                 }
             } else {
-                ui.weak("Or drop a .gp5, .gp4, .gp3 or .gtp file here.");
+                ui.weak("Or drop a .gp5, .gp4, .gp3, .gtp, .ptb or .tbt file here.");
             }
 
             if let Some((text, is_error)) = &self.message {

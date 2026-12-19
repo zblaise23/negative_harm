@@ -3,23 +3,36 @@
 //! the original file.
 
 mod fingering;
+mod powertab;
 mod register;
+mod tabit;
 mod voice;
 mod writer;
 
 use crate::chords::ChordMap;
 use crate::harmony::{key_signatures_meaningful, mirror_sum, Reharm};
-use crate::song::{Beat, Song};
+use crate::song::{Beat, KeySig, Song, Version};
 
 pub use register::Register;
 
-use fingering::Busy;
+use fingering::{BeatPlan, Busy};
 use voice::{Neck, Voice};
-use writer::Writer;
+
+/// Puts the results into a copy of the original file.
+trait Output {
+    fn mirror_key_signatures(&mut self, key_sigs: &[KeySig], tonic: u8);
+    /// Writes the planned notes of every beat in a voice.
+    fn write_voice(&mut self, voice: &Voice, plans: &[BeatPlan]);
+    fn finish(self: Box<Self>) -> Vec<u8>;
+}
 
 /// Returns the transformed file. `data` must be the file `song` was parsed from.
 pub fn harmonize(data: &[u8], song: &Song, reharm: Reharm, register: Register) -> Vec<u8> {
-    let mut writer = Writer::new(data, song.version);
+    let mut writer: Box<dyn Output + '_> = match song.version {
+        Version::TabIt(_) => Box::new(tabit::Writer::new(data)),
+        Version::PowerTab => Box::new(powertab::Writer::new(data)),
+        version => Box::new(writer::Writer::new(data, version)),
+    };
     let axis: Box<dyn Fn(&Beat) -> i32> = match reharm {
         Reharm::Negative { tonic } => {
             if key_signatures_meaningful(&song.key_sigs, tonic) {
