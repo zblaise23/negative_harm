@@ -1,14 +1,25 @@
 //! Converts every Guitar Pro file in a folder:
-//! cargo run --release --example batch -- <input folder> <output folder> [strict]
+//! cargo run --release --example batch -- <input folder> <output folder> [strict] [P|R|L|N|S|H]
+//! A letter selects a neo-Riemannian transformation instead of negative harmony.
 
-use negative_harm::{detect_key, harmonize, parse, Register};
+use negative_harm::{detect_key, harmonize, parse, Register, Reharm, Transform};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let [input, output, rest @ ..] = &args[..] else {
-        return Err("usage: batch <input folder> <output folder> [strict]".into());
+        return Err("usage: batch <input folder> <output folder> [strict] [P|R|L|N|S|H]".into());
     };
-    let register = if rest.is_empty() { Register::Follow } else { Register::Strict };
+    let mut register = Register::Follow;
+    let mut transform = None;
+    for arg in rest {
+        if arg == "strict" {
+            register = Register::Strict;
+        } else if let Some(t) = Transform::ALL.into_iter().find(|t| *arg == t.letter().to_string()) {
+            transform = Some(t);
+        } else {
+            return Err(format!("unknown option: {arg}").into());
+        }
+    }
     std::fs::create_dir_all(output)?;
     let mut failed = 0;
     for entry in std::fs::read_dir(input)? {
@@ -22,7 +33,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         match parse(&data) {
             Ok(song) => {
                 let key = detect_key(&song);
-                let out = harmonize(&data, &song, key.tonic, register);
+                let reharm = match transform {
+                    Some(t) => Reharm::NeoRiemannian(t),
+                    None => Reharm::Negative { tonic: key.tonic },
+                };
+                let out = harmonize(&data, &song, reharm, register);
                 std::fs::write(std::path::Path::new(output).join(&name), out)?;
                 println!("{}\t{}\t{}\t{:?}\ttrailing={}", name, key.tonic, key, song.version, song.trailing);
             }

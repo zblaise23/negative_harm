@@ -1,8 +1,9 @@
 //! Small files built by hand, byte by byte.
 
 use negative_harm::parser::{NoteKind, Version};
-use negative_harm::{detect_key, harmonize, parse, Register, Song};
+use negative_harm::{detect_key, harmonize, parse, Register, Reharm, Song, Transform};
 
+const IN_C: Reharm = Reharm::Negative { tonic: 0 };
 const GUITAR: [i32; 6] = [64, 59, 55, 50, 45, 40];
 
 #[derive(Default)]
@@ -86,7 +87,7 @@ fn guitar_pro_2() {
     assert_eq!((song.version, song.trailing), (Version::Gp2, 0));
     assert_eq!(pitch_classes(&song, 0), [vec![0, 0, 4, 4, 7], vec![]]);
 
-    let out = parse(&harmonize(&data, &song, 0, Register::Follow)).unwrap();
+    let out = parse(&harmonize(&data, &song, IN_C, Register::Follow)).unwrap();
     assert_eq!(out.trailing, 0);
     // C major becomes C minor.
     assert_eq!(pitch_classes(&out, 0), [vec![0, 3, 3, 7, 7], vec![]]);
@@ -96,7 +97,7 @@ fn guitar_pro_2() {
     assert_eq!(notes.iter().filter(|n| n.gtp_has_effect).count(), 1);
     let graced: Vec<_> = notes.iter().filter(|n| n.gtp_has_grace).collect();
     assert_eq!(graced.len(), 1);
-    let new = harmonize(&data, &song, 0, Register::Follow);
+    let new = harmonize(&data, &song, IN_C, Register::Follow);
     let grace = new[graced[0].grace_fret_off.unwrap()] as i32;
     assert_eq!((GUITAR[graced[0].string] + grace) % 12, 5); // D -> F
 }
@@ -108,7 +109,7 @@ fn guitar_pro_1() {
     let data = gtp("FICHIER GUITARE PRO v1.04", &beat.0, 1);
     let song = parse(&data).unwrap();
     assert_eq!((song.version, song.trailing), (Version::Gp1(4), 0));
-    let out = harmonize(&data, &song, 0, Register::Follow);
+    let out = harmonize(&data, &song, IN_C, Register::Follow);
     let out = parse(&out).unwrap();
     assert_eq!(pitch_classes(&out, 0), [vec![0]]);
     assert_eq!(pitch_classes(&out, 7), [vec![7]]);
@@ -162,7 +163,7 @@ fn bends_are_inverted_and_held_through_ties() {
     let data = gp4(&[bent.0, simple_beat(2, 2, 0)]);
     let song = parse(&data).unwrap();
     assert_eq!(song.trailing, 0);
-    let new = harmonize(&data, &song, 0, Register::Follow);
+    let new = harmonize(&data, &song, IN_C, Register::Follow);
     let out = parse(&new).unwrap();
     assert_eq!(out.trailing, 0);
     let notes: Vec<_> =
@@ -183,7 +184,7 @@ fn drum_bytes_are_untouched() {
     let beats: Vec<_> = [8, 10, 12, 13].iter().map(|&f| simple_beat(0, 1, f)).collect();
     let data = gp4(&beats);
     let song = parse(&data).unwrap();
-    let out = harmonize(&data, &song, 0, Register::Strict);
+    let out = harmonize(&data, &song, IN_C, Register::Strict);
     let drum_section = beats.concat().len() + 4;
     assert_eq!(out.len(), data.len());
     assert_eq!(out[out.len() - drum_section..], data[data.len() - drum_section..]);
@@ -218,8 +219,48 @@ fn damaged_files_are_errors_not_crashes() {
         let mut bad = data.clone();
         bad[i] ^= 0xFF;
         if let Ok(song) = parse(&bad) {
-            harmonize(&bad, &song, 0, Register::Follow);
+            harmonize(&bad, &song, IN_C, Register::Follow);
+            let relative = Reharm::NeoRiemannian(Transform::Relative);
+            harmonize(&bad, &song, relative, Register::Follow);
         }
     }
     assert!(parse(b"PK\x03\x04").unwrap_err().to_string().contains("Guitar Pro 6"));
+}
+
+/// A quarter-note strum; `None` strings are not played.
+fn strum(frets: [Option<u8>; 6]) -> Vec<u8> {
+    let mask = (0..6).filter(|&s| frets[s].is_some()).fold(0u8, |m, s| m | 0x40 >> s);
+    let mut beat = vec![0, 0, mask];
+    for fret in frets.into_iter().flatten() {
+        beat.extend([0x20, 1, fret]);
+    }
+    beat
+}
+
+#[test]
+fn neo_riemannian_follows_the_chords() {
+    let c = strum([Some(0), Some(1), Some(0), Some(2), Some(3), None]);
+    let am = strum([Some(0), Some(1), Some(2), Some(2), Some(0), None]);
+    let data = gp4(&[c.clone(), c, am.clone(), am]);
+    let song = parse(&data).unwrap();
+    let cases = [
+        (Transform::Parallel, [0, 3, 7], [1, 4, 9]),       // Cm, A
+        (Transform::Relative, [0, 4, 9], [0, 4, 7]),       // Am, C
+        (Transform::LeadingTone, [4, 7, 11], [0, 5, 9]),   // Em, F
+        (Transform::Nebenverwandt, [0, 5, 8], [4, 8, 11]), // Fm, E
+        (Transform::Slide, [1, 4, 8], [0, 3, 8]),          // C#m, Ab
+        (Transform::HexatonicPole, [3, 8, 11], [1, 5, 8]), // Abm, Db
+    ];
+    for (transform, first, second) in cases {
+        for register in [Register::Follow, Register::Strict] {
+            let new = harmonize(&data, &song, Reharm::NeoRiemannian(transform), register);
+            let out = parse(&new).unwrap();
+            assert_eq!(out.trailing, 0);
+            let mut chords = pitch_classes(&out, 0);
+            chords.iter_mut().for_each(|c| c.dedup());
+            assert_eq!(chords, [first, first, second, second], "{transform:?} {register:?}");
+            assert_eq!(pitch_classes(&out, 1), pitch_classes(&song, 1));
+            assert_eq!(out.key_sigs[0].accidentals, song.key_sigs[0].accidentals);
+        }
+    }
 }

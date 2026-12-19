@@ -1,6 +1,10 @@
 //! Negative harmony: every pitch is mirrored around the axis halfway between
 //! the tonic and its fifth. In C, that swaps C/G, D/F, E/Eb, A/Bb, B/Ab, F#/Db.
+//!
+//! The neo-Riemannian transformations offered here are mirrors as well, but
+//! their axis depends on the current chord instead of the key.
 
+use crate::chords::Triad;
 use crate::parser::{KeySig, NoteKind, Song};
 
 pub const NOTE_NAMES: [&str; 12] = [
@@ -10,6 +14,74 @@ pub const NOTE_NAMES: [&str; 12] = [
 /// The sum of a pitch class and its mirror image, modulo 12.
 pub fn mirror_sum(tonic: u8) -> i32 {
     (2 * tonic as i32 + 7).rem_euclid(12)
+}
+
+/// How to choose the axis that pitches are mirrored around.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reharm {
+    /// One axis for the whole song.
+    Negative { tonic: u8 },
+    /// Every chord gets an axis that turns it into its image under the
+    /// transformation; melodies are mirrored along with their chord.
+    NeoRiemannian(Transform),
+}
+
+/// Neo-Riemannian transformations. Each turns major triads into minor ones and
+/// back, and undoes itself when applied twice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Transform {
+    Parallel,
+    Relative,
+    LeadingTone,
+    Nebenverwandt,
+    Slide,
+    HexatonicPole,
+}
+
+impl Transform {
+    pub const ALL: [Transform; 6] = [
+        Transform::Parallel,
+        Transform::Relative,
+        Transform::LeadingTone,
+        Transform::Nebenverwandt,
+        Transform::Slide,
+        Transform::HexatonicPole,
+    ];
+
+    pub fn letter(self) -> char {
+        match self {
+            Transform::Parallel => 'P',
+            Transform::Relative => 'R',
+            Transform::LeadingTone => 'L',
+            Transform::Nebenverwandt => 'N',
+            Transform::Slide => 'S',
+            Transform::HexatonicPole => 'H',
+        }
+    }
+
+    pub fn description(self) -> &'static str {
+        match self {
+            Transform::Parallel => "P - parallel (C <-> Cm)",
+            Transform::Relative => "R - relative (C <-> Am)",
+            Transform::LeadingTone => "L - leading-tone exchange (C <-> Em)",
+            Transform::Nebenverwandt => "N - nebenverwandt (C <-> Fm)",
+            Transform::Slide => "S - slide (C <-> C#m)",
+            Transform::HexatonicPole => "H - hexatonic pole (C <-> Abm)",
+        }
+    }
+
+    /// The sum of a pitch class and its mirror image while `chord` sounds.
+    pub fn mirror_sum(self, chord: Triad) -> i32 {
+        let (major, minor) = match self {
+            Transform::Parallel => (7, 7),
+            Transform::Relative => (4, 10),
+            Transform::LeadingTone => (11, 3),
+            Transform::Nebenverwandt => (0, 2),
+            Transform::Slide => (8, 6),
+            Transform::HexatonicPole => (3, 11),
+        };
+        (2 * chord.root as i32 + if chord.minor { minor } else { major }) % 12
+    }
 }
 
 #[cfg(test)]
@@ -146,6 +218,34 @@ mod tests {
         for tonic in 0..12 {
             for p in 0..12 {
                 assert_eq!(mirror_pitch_class(mirror_pitch_class(p, tonic), tonic), p);
+            }
+        }
+    }
+
+    #[test]
+    fn neo_riemannian_triads() {
+        let sorted = |mut notes: [i32; 3]| {
+            notes.sort();
+            notes
+        };
+        let apply = |t: Transform, chord: Triad| {
+            let sum = t.mirror_sum(chord);
+            let image = sorted(chord.pitch_classes().map(|p| (sum - p as i32).rem_euclid(12)));
+            (0..12)
+                .flat_map(|root| [false, true].map(|minor| Triad { root, minor }))
+                .find(|c| sorted(c.pitch_classes().map(|p| p as i32)) == image)
+                .expect("a triad")
+        };
+        let images = Transform::ALL.map(|t| apply(t, Triad { root: 0, minor: false }));
+        assert!(images.iter().all(|i| i.minor));
+        // Cm, Am, Em, Fm, C#m, Abm
+        assert_eq!(images.map(|i| i.root), [0, 9, 4, 5, 1, 8]);
+        for t in Transform::ALL {
+            for root in 0..12 {
+                for minor in [false, true] {
+                    let chord = Triad { root, minor };
+                    assert_eq!(apply(t, apply(t, chord)), chord, "{t:?}");
+                }
             }
         }
     }

@@ -4,7 +4,8 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
-use crate::harmony::{key_signatures_meaningful, mirror_key_signature, mirror_sum};
+use crate::chords::ChordMap;
+use crate::harmony::{key_signatures_meaningful, mirror_key_signature, mirror_sum, Reharm};
 use crate::parser::{Beat, Harmonic, Note, NoteKind, Song, Track, Version};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -12,7 +13,8 @@ pub enum Register {
     /// Move the mirror by octaves between phrases so each part stays near its
     /// original register.
     Follow,
-    /// One fixed mirror axis per track.
+    /// One fixed mirror axis per track, or per chord if the axis follows the
+    /// chords.
     Strict,
 }
 
@@ -27,18 +29,21 @@ const MAX_TIE_MEASURES: usize = 3;
 /// Bend units (as stored in the file) per semitone.
 const BEND_SEMITONE: i32 = 50;
 
-pub fn harmonize(data: &[u8], song: &Song, tonic: u8, register: Register) -> Vec<u8> {
+pub fn harmonize(data: &[u8], song: &Song, reharm: Reharm, register: Register) -> Vec<u8> {
     let mut edits = Vec::new();
-    if key_signatures_meaningful(&song.key_sigs, tonic) {
-        for k in &song.key_sigs {
-            let (acc, minor) = mirror_key_signature(k.accidentals, k.minor, tonic);
-            let bytes = if k.wide { acc.to_le_bytes().to_vec() } else { vec![acc as i8 as u8] };
-            edits.push(Edit { range: k.off..k.off + bytes.len(), bytes });
-            if let Some(off) = k.mode_off {
-                edits.push(Edit { range: off..off + 1, bytes: vec![minor as u8] });
+    let axis: Box<dyn Fn(&Beat) -> i32> = match reharm {
+        Reharm::Negative { tonic } => {
+            if key_signatures_meaningful(&song.key_sigs, tonic) {
+                mirror_key_signatures(song, tonic, &mut edits);
             }
+            Box::new(move |_| mirror_sum(tonic))
         }
-    }
+        // The axis moves with the chords, so there is no single new key.
+        Reharm::NeoRiemannian(transform) => {
+            let chords = ChordMap::new(song);
+            Box::new(move |beat| transform.mirror_sum(chords.at(beat)))
+        }
+    };
 
     // Beats are stored measure by measure; regroup them into continuous voices.
     let mut voices = vec![[Vec::new(), Vec::new()]; song.tracks.len()];
@@ -53,7 +58,8 @@ pub fn harmonize(data: &[u8], song: &Song, tonic: u8, register: Register) -> Vec
         let mut busy = Busy::new();
         for beats in voices {
             let voice = Voice::new(&neck, beats);
-            let sums = voice.choose_mirrors(mirror_sum(tonic), register);
+            let axes: Vec<i32> = beats.iter().map(|b| axis(b)).collect();
+            let sums = voice.choose_mirrors(&axes, register);
             voice.rewrite(data, song.version, &sums, &mut busy, &mut edits);
         }
     }
@@ -69,6 +75,17 @@ pub fn harmonize(data: &[u8], song: &Song, tonic: u8, register: Register) -> Vec
     }
     out.extend_from_slice(&data[pos..]);
     out
+}
+
+fn mirror_key_signatures(song: &Song, tonic: u8, edits: &mut Vec<Edit>) {
+    for k in &song.key_sigs {
+        let (acc, minor) = mirror_key_signature(k.accidentals, k.minor, tonic);
+        let bytes = if k.wide { acc.to_le_bytes().to_vec() } else { vec![acc as i8 as u8] };
+        edits.push(Edit { range: k.off..k.off + bytes.len(), bytes });
+        if let Some(off) = k.mode_off {
+            edits.push(Edit { range: off..off + 1, bytes: vec![minor as u8] });
+        }
+    }
 }
 
 /// Strings sounding in the first voice, per measure: (start, end, string).
@@ -98,10 +115,7 @@ impl Neck {
     }
 
     fn pitch(&self, n: &Note) -> i32 {
-        match n.harmonic {
-            Some(Harmonic::Natural { .. }) => self.open[n.string] + natural_interval(n.fret),
-            _ => self.open[n.string] + n.fret,
-        }
+        sounding_pitch(self.open[n.string], n)
     }
 
     /// Nearest fret on `string` giving the pitch or an octave of it, and how
@@ -120,6 +134,14 @@ impl Neck {
             fret -= 12;
         }
         fret
+    }
+}
+
+/// Pitch of a note on a string tuned to `open`.
+pub(crate) fn sounding_pitch(open: i32, n: &Note) -> i32 {
+    match n.harmonic {
+        Some(Harmonic::Natural { .. }) => open + natural_interval(n.fret),
+        _ => open + n.fret,
     }
 }
 
@@ -251,11 +273,13 @@ impl<'a> Voice<'a> {
     /// Picks the mirror axis for every beat. All candidates give the same note
     /// names and differ by octaves only. Changing it breaks the melodic
     /// contour, so that only happens when it pays off, preferably after rests.
-    fn choose_mirrors(&self, sum: i32, register: Register) -> Vec<i32> {
+    /// `axes` has the mirror sum of every beat, modulo 12. Where it changes, the
+    /// contour breaks anyway and the octave can be chosen freely.
+    fn choose_mirrors(&self, axes: &[i32], register: Register) -> Vec<i32> {
         const STATES: usize = 20;
         let lowest = *self.neck.open.iter().min().unwrap();
         let highest = *self.neck.open.iter().max().unwrap() + self.neck.max_fret;
-        let sum_of = |state: usize| sum + 12 * state as i32;
+        let sum_of = |bi: usize, state: usize| axes[bi] + 12 * state as i32;
 
         let mut total = [0.0f64; STATES];
         let mut back: Vec<[usize; STATES]> = Vec::with_capacity(self.beats.len());
@@ -267,6 +291,7 @@ impl<'a> Voice<'a> {
                 .collect();
             let linked = self.linked[bi].iter().any(|&l| l);
             let switch = match register {
+                _ if bi > 0 && axes[bi] != axes[bi - 1] => 0.0,
                 Register::Strict => f64::INFINITY,
                 Register::Follow if linked => 1000.0,
                 Register::Follow if after_rest => 6.0,
@@ -281,10 +306,10 @@ impl<'a> Voice<'a> {
                 (new[s], from[s]) = if stay <= jump { (stay, s) } else { (jump, best) };
                 if !pitches.is_empty() {
                     let mean = pitches.iter().sum::<i32>() as f64 / pitches.len() as f64;
-                    let shift = sum_of(s) as f64 - 2.0 * mean;
+                    let shift = sum_of(bi, s) as f64 - 2.0 * mean;
                     new[s] += shift * shift / 40.0;
                     for p in &pitches {
-                        let q = sum_of(s) - p;
+                        let q = sum_of(bi, s) - p;
                         let outside = (lowest - q).max(q - highest).max(0);
                         if outside > 0 {
                             new[s] += 30.0 + outside as f64;
@@ -300,7 +325,7 @@ impl<'a> Voice<'a> {
         let mut state = (0..STATES).min_by(|&a, &b| total[a].total_cmp(&total[b])).unwrap();
         let mut sums = vec![0; self.beats.len()];
         for bi in (0..self.beats.len()).rev() {
-            sums[bi] = sum_of(state);
+            sums[bi] = sum_of(bi, state);
             state = back[bi][state];
         }
         sums
