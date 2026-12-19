@@ -59,14 +59,26 @@ impl Transform {
         }
     }
 
-    pub fn description(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
-            Transform::Parallel => "P - parallel (C <-> Cm)",
-            Transform::Relative => "R - relative (C <-> Am)",
-            Transform::LeadingTone => "L - leading-tone exchange (C <-> Em)",
-            Transform::Nebenverwandt => "N - nebenverwandt (C <-> Fm)",
-            Transform::Slide => "S - slide (C <-> C#m)",
-            Transform::HexatonicPole => "H - hexatonic pole (C <-> Abm)",
+            Transform::Parallel => "P - Parallel",
+            Transform::Relative => "R - Relative",
+            Transform::LeadingTone => "L - Leading-tone exchange",
+            Transform::Nebenverwandt => "N - Nebenverwandt",
+            Transform::Slide => "S - Slide",
+            Transform::HexatonicPole => "H - Hexatonic pole",
+        }
+    }
+
+    /// The chord that C major is exchanged with, as an example.
+    pub fn image_of_c(self) -> &'static str {
+        match self {
+            Transform::Parallel => "Cm",
+            Transform::Relative => "Am",
+            Transform::LeadingTone => "Em",
+            Transform::Nebenverwandt => "Fm",
+            Transform::Slide => "C#m",
+            Transform::HexatonicPole => "Abm",
         }
     }
 

@@ -117,6 +117,49 @@ fn file_name(path: &Path) -> String {
     path.file_name().unwrap_or_default().to_string_lossy().into_owned()
 }
 
+/// Menu text for a style, with a gap where a double-headed arrow is drawn.
+struct StyleLabel {
+    text: egui::text::LayoutJob,
+    /// Where the gap starts, relative to the text.
+    gap: Option<f32>,
+}
+
+impl StyleLabel {
+    const GAP: f32 = 24.0;
+
+    fn new(ui: &egui::Ui, transform: Option<Transform>) -> Self {
+        let font = egui::TextStyle::Button.resolve(ui.style());
+        // The placeholder color lets the widget choose the text color.
+        let format = egui::TextFormat::simple(font, egui::Color32::PLACEHOLDER);
+        let mut text = egui::text::LayoutJob::default();
+        let Some(t) = transform else {
+            text.append("Negative harmony", 0.0, format);
+            return StyleLabel { text, gap: None };
+        };
+        text.append(&format!("{} (C", t.name()), 0.0, format.clone());
+        let gap = ui.fonts(|f| f.layout_job(text.clone())).size().x;
+        text.append(&format!("{})", t.image_of_c()), Self::GAP, format);
+        StyleLabel { text, gap: Some(gap) }
+    }
+
+    /// Draws the arrow over the widget showing this label, which occupies `rect`.
+    fn paint_arrow(&self, ui: &egui::Ui, rect: egui::Rect, color: egui::Color32) {
+        const MARGIN: f32 = 5.0;
+        const HEAD: f32 = 3.0;
+        let Some(gap) = self.gap else { return };
+        let start = rect.left() + ui.spacing().button_padding.x + gap;
+        let left = egui::pos2(start + MARGIN, rect.center().y);
+        let right = egui::pos2(start + Self::GAP - MARGIN, rect.center().y);
+        let stroke = egui::Stroke::new(1.2, color);
+        ui.painter().line_segment([left, right], stroke);
+        for (tip, back) in [(left, HEAD), (right, -HEAD)] {
+            let head =
+                vec![tip + egui::vec2(back, -HEAD), tip, tip + egui::vec2(back, HEAD)];
+            ui.painter().add(egui::Shape::line(head, stroke));
+        }
+    }
+}
+
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         let dropped = ctx.input(|i| i.raw.dropped_files.iter().find_map(|f| f.path.clone()));
@@ -152,17 +195,28 @@ impl eframe::App for App {
 
                 egui::Grid::new("options").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
                     ui.label("Style");
-                    let name = |t: Option<Transform>| {
-                        t.map_or("Negative harmony", Transform::description)
-                    };
-                    egui::ComboBox::from_id_salt("style")
+                    let label = StyleLabel::new(ui, self.transform);
+                    let combo = egui::ComboBox::from_id_salt("style")
                         .width(260.0)
-                        .selected_text(name(self.transform))
+                        .selected_text(label.text.clone())
                         .show_ui(ui, |ui| {
                             for t in std::iter::once(None).chain(Transform::ALL.map(Some)) {
-                                ui.selectable_value(&mut self.transform, t, name(t));
+                                let label = StyleLabel::new(ui, t);
+                                let selected = self.transform == t;
+                                let item = ui.selectable_label(selected, label.text.clone());
+                                let visuals = ui.style().interact_selectable(&item, selected);
+                                label.paint_arrow(ui, item.rect, visuals.text_color());
+                                if item.clicked() {
+                                    self.transform = t;
+                                }
                             }
                         });
+                    let visuals = if combo.inner.is_some() {
+                        &ui.visuals().widgets.open
+                    } else {
+                        ui.style().interact(&combo.response)
+                    };
+                    label.paint_arrow(ui, combo.response.rect, visuals.text_color());
                     ui.end_row();
 
                     // The other styles follow the chords, whatever the key.
