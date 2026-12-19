@@ -5,9 +5,8 @@ use std::path::{Path, PathBuf};
 use eframe::egui;
 use negative_harm::{
     detect_key, harmonize, harmony::NOTE_NAMES, parse, Key, Register, Reharm, Song, Transform,
+    EXTENSIONS,
 };
-
-const EXTENSIONS: [&str; 4] = ["gp5", "gp4", "gp3", "gtp"];
 
 fn main() -> eframe::Result {
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png"))

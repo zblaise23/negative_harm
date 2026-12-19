@@ -2,7 +2,7 @@
 //! cargo run --release --example batch -- <input folder> <output folder> [strict] [P|R|L|N|S|H]
 //! A letter selects a neo-Riemannian transformation instead of negative harmony.
 
-use negative_harm::{detect_key, harmonize, parse, Register, Reharm, Transform};
+use negative_harm::{detect_key, harmonize, parse, Register, Reharm, Transform, EXTENSIONS};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -14,7 +14,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for arg in rest {
         if arg == "strict" {
             register = Register::Strict;
-        } else if let Some(t) = Transform::ALL.into_iter().find(|t| *arg == t.letter().to_string()) {
+        } else if let Some(t) = arg.parse().ok().and_then(Transform::from_letter) {
             transform = Some(t);
         } else {
             return Err(format!("unknown option: {arg}").into());
@@ -25,7 +25,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for entry in std::fs::read_dir(input)? {
         let path = entry?.path();
         let ext = path.extension().unwrap_or_default().to_string_lossy().to_lowercase();
-        if !["gtp", "gp3", "gp4", "gp5"].contains(&ext.as_str()) {
+        if !EXTENSIONS.contains(&ext.as_str()) {
             continue;
         }
         let name = path.file_name().unwrap().to_string_lossy().into_owned();

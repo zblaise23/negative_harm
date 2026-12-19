@@ -3,8 +3,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use crate::parser::{Beat, NoteKind, Song};
-use crate::transform::sounding_pitch;
+use crate::song::{Beat, NoteKind, Song};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Triad {
@@ -51,7 +50,7 @@ impl ChordMap {
             for n in &beat.notes {
                 let string = (beat.track, beat.voice, n.string);
                 let pitch = match n.kind {
-                    NoteKind::Normal => sounding_pitch(track.tuning[n.string] + track.capo, n),
+                    NoteKind::Normal => track.pitch(n),
                     NoteKind::Tied => match last.get(&string) {
                         Some(&p) => p,
                         None => continue,

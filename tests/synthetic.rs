@@ -1,6 +1,6 @@
 //! Small files built by hand, byte by byte.
 
-use negative_harm::parser::{NoteKind, Version};
+use negative_harm::song::{NoteKind, Version};
 use negative_harm::{detect_key, harmonize, parse, Register, Reharm, Song, Transform};
 
 const IN_C: Reharm = Reharm::Negative { tonic: 0 };
@@ -97,8 +97,7 @@ fn guitar_pro_2() {
     assert_eq!(notes.iter().filter(|n| n.gtp_has_effect).count(), 1);
     let graced: Vec<_> = notes.iter().filter(|n| n.gtp_has_grace).collect();
     assert_eq!(graced.len(), 1);
-    let new = harmonize(&data, &song, IN_C, Register::Follow);
-    let grace = new[graced[0].grace_fret_off.unwrap()] as i32;
+    let grace = graced[0].grace.unwrap().fret;
     assert_eq!((GUITAR[graced[0].string] + grace) % 12, 5); // D -> F
 }
 

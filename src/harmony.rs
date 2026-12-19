@@ -5,7 +5,7 @@
 //! their axis depends on the current chord instead of the key.
 
 use crate::chords::Triad;
-use crate::parser::{KeySig, NoteKind, Song};
+use crate::song::{KeySig, NoteKind, Song};
 
 pub const NOTE_NAMES: [&str; 12] = [
     "C", "C# / Db", "D", "D# / Eb", "E", "F", "F# / Gb", "G", "G# / Ab", "A", "A# / Bb", "B",
@@ -57,6 +57,10 @@ impl Transform {
             Transform::Slide => 'S',
             Transform::HexatonicPole => 'H',
         }
+    }
+
+    pub fn from_letter(letter: char) -> Option<Self> {
+        Self::ALL.into_iter().find(|t| t.letter() == letter)
     }
 
     pub fn name(self) -> &'static str {
@@ -152,7 +156,7 @@ pub fn detect_key(song: &Song) -> Key {
             .notes
             .iter()
             .filter(|n| n.kind == NoteKind::Normal)
-            .map(|n| track.tuning[n.string] + track.capo + n.fret);
+            .map(|n| track.pitch(n));
         let mut lowest = i32::MAX;
         for p in pitches {
             weights[p.rem_euclid(12) as usize] += beat.duration;
@@ -260,6 +264,45 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn natural_harmonics_count_as_they_sound() {
+        use crate::song::{Beat, Harmonic, Note, Track, Version};
+        let note = |fret, harmonic| {
+            let mut n = Note::new(0, 0);
+            (n.kind, n.fret, n.harmonic) = (NoteKind::Normal, fret, harmonic);
+            n
+        };
+        let key = |notes: Vec<Note>| {
+            let beat = |n| Beat {
+                track: 0,
+                voice: 0,
+                measure: 0,
+                start: 0.0,
+                duration: 1.0,
+                flags_off: 0,
+                chord: None,
+                beat_harmonic_off: None,
+                notes_span: 0..0,
+                notes: vec![n],
+            };
+            let tuning = vec![64];
+            let name = String::new();
+            detect_key(&Song {
+                version: Version::Gp510,
+                title: String::new(),
+                artist: String::new(),
+                tracks: vec![Track { name, tuning, frets: 24, capo: 0, percussion: false }],
+                key_sigs: vec![],
+                beats: notes.into_iter().map(beat).collect(),
+                trailing: 0,
+            })
+        };
+        // The harmonic at the fifth fret is an E, two octaves above the string.
+        let natural = Some(Harmonic::Natural { type_off: None });
+        assert_eq!(key(vec![note(5, natural)]), key(vec![note(24, None)]));
+        assert_ne!(key(vec![note(5, natural)]), key(vec![note(5, None)]));
     }
 
     #[test]
