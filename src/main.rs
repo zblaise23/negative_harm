@@ -10,8 +10,11 @@ use negative_harm::{
 const EXTENSIONS: [&str; 4] = ["gp5", "gp4", "gp3", "gtp"];
 
 fn main() -> eframe::Result {
+    let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png"))
+        .expect("the bundled icon is a valid PNG");
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
+            .with_icon(icon)
             .with_inner_size([480.0, 440.0])
             .with_min_inner_size([420.0, 380.0]),
         ..Default::default()
