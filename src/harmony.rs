@@ -1,0 +1,165 @@
+//! Negative harmony: every pitch is mirrored around the axis halfway between
+//! the tonic and its fifth. In C, that swaps C/G, D/F, E/Eb, A/Bb, B/Ab, F#/Db.
+
+use crate::parser::{KeySig, NoteKind, Song};
+
+pub const NOTE_NAMES: [&str; 12] = [
+    "C", "C# / Db", "D", "D# / Eb", "E", "F", "F# / Gb", "G", "G# / Ab", "A", "A# / Bb", "B",
+];
+
+/// The sum of a pitch class and its mirror image, modulo 12.
+pub fn mirror_sum(tonic: u8) -> i32 {
+    (2 * tonic as i32 + 7).rem_euclid(12)
+}
+
+#[cfg(test)]
+fn mirror_pitch_class(pitch: i32, tonic: u8) -> i32 {
+    (mirror_sum(tonic) - pitch).rem_euclid(12)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Key {
+    pub tonic: u8,
+    pub minor: bool,
+}
+
+impl std::fmt::Display for Key {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mode = if self.minor { "minor" } else { "major" };
+        write!(f, "{} {mode}", NOTE_NAMES[self.tonic as usize])
+    }
+}
+
+/// Root of the major scale that has this many sharps (or flats if negative).
+fn major_root(accidentals: i32) -> i32 {
+    (accidentals * 7).rem_euclid(12)
+}
+
+/// The key signature that fits the mirrored notes, as (accidentals, minor).
+pub fn mirror_key_signature(accidentals: i32, minor: bool, tonic: u8) -> (i32, bool) {
+    // A major scale mirrors onto the major scale whose root is the image of
+    // its third.
+    let root = (mirror_sum(tonic) - major_root(accidentals) - 4).rem_euclid(12);
+    let sharps = (root * 7).rem_euclid(12);
+    (if sharps > 6 { sharps - 12 } else { sharps }, !minor)
+}
+
+/// Guitar Pro writes "no accidentals" when nobody set a key, so an all-zero
+/// file only counts as C major / A minor if the music agrees.
+pub fn key_signatures_meaningful(sigs: &[KeySig], tonic: u8) -> bool {
+    sigs.iter().any(|k| k.accidentals != 0 || k.minor) || tonic == 0 || tonic == 9
+}
+
+/// Estimates the key with the Krumhansl-Schmuckler method, helped by the
+/// file's own key signature if it has one.
+pub fn detect_key(song: &Song) -> Key {
+    const MAJOR: [f64; 12] =
+        [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88];
+    const MINOR: [f64; 12] =
+        [6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17];
+
+    let mut weights = [0.0f64; 12];
+    for beat in &song.beats {
+        let track = &song.tracks[beat.track];
+        if track.percussion {
+            continue;
+        }
+        let pitches = beat
+            .notes
+            .iter()
+            .filter(|n| n.kind == NoteKind::Normal)
+            .map(|n| track.tuning[n.string] + track.capo + n.fret);
+        let mut lowest = i32::MAX;
+        for p in pitches {
+            weights[p.rem_euclid(12) as usize] += beat.duration;
+            lowest = lowest.min(p);
+        }
+        // Bass notes say the most about the key.
+        if lowest != i32::MAX {
+            weights[lowest.rem_euclid(12) as usize] += beat.duration;
+        }
+    }
+
+    let correlation = |profile: &[f64; 12], tonic: usize| {
+        let mean_w = weights.iter().sum::<f64>() / 12.0;
+        let mean_p = profile.iter().sum::<f64>() / 12.0;
+        let (mut top, mut ww, mut pp) = (0.0, 0.0, 0.0);
+        for i in 0..12 {
+            let w = weights[(i + tonic) % 12] - mean_w;
+            let p = profile[i] - mean_p;
+            top += w * p;
+            ww += w * w;
+            pp += p * p;
+        }
+        if ww > 0.0 { top / (ww * pp).sqrt() } else { 0.0 }
+    };
+
+    // The per-measure signature is more specific than the one in the header.
+    let sig = song
+        .key_sigs
+        .iter()
+        .find(|k| k.mode_off.is_some())
+        .or(song.key_sigs.first())
+        .filter(|k| k.accidentals != 0 || k.minor);
+    let mut best = (f64::MIN, Key { tonic: 0, minor: false });
+    for tonic in 0..12u8 {
+        for minor in [false, true] {
+            if let Some(sig) = sig {
+                let root = major_root(sig.accidentals);
+                let expected = if minor { (root + 9) % 12 } else { root };
+                if expected != tonic as i32 || (sig.minor && !minor) {
+                    continue;
+                }
+            }
+            let score = correlation(if minor { &MINOR } else { &MAJOR }, tonic as usize);
+            if score > best.0 {
+                best = (score, Key { tonic, minor });
+            }
+        }
+    }
+    best.1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn c_major_table() {
+        // C D E F G A B -> G F Eb D C Bb Ab
+        let mapped: Vec<i32> =
+            [0, 2, 4, 5, 7, 9, 11].iter().map(|&p| mirror_pitch_class(p, 0)).collect();
+        assert_eq!(mapped, [7, 5, 3, 2, 0, 10, 8]);
+    }
+
+    #[test]
+    fn dominant_seventh_becomes_minor_sixth() {
+        // G7 in C -> Fm6 (F Ab C D)
+        let mut mapped: Vec<i32> =
+            [7, 11, 2, 5].iter().map(|&p| mirror_pitch_class(p, 0)).collect();
+        mapped.sort();
+        assert_eq!(mapped, [0, 2, 5, 8]);
+    }
+
+    #[test]
+    fn mirroring_twice_restores() {
+        for tonic in 0..12 {
+            for p in 0..12 {
+                assert_eq!(mirror_pitch_class(mirror_pitch_class(p, tonic), tonic), p);
+            }
+        }
+    }
+
+    #[test]
+    fn key_signatures() {
+        assert_eq!(mirror_key_signature(0, false, 0), (-3, true)); // C major -> C minor
+        assert_eq!(mirror_key_signature(0, true, 9), (3, false)); // A minor -> A major
+        assert_eq!(mirror_key_signature(1, false, 7), (-2, true)); // G major -> G minor
+        for tonic in 0..12 {
+            for acc in -5..=6 {
+                let (a, m) = mirror_key_signature(acc, false, tonic);
+                assert_eq!(mirror_key_signature(a, m, tonic), (acc, false));
+            }
+        }
+    }
+}
