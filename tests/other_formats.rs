@@ -2,8 +2,8 @@
 
 use std::io::{Read, Write};
 
-use negative_harm::song::{Harmonic, NoteKind, Version};
-use negative_harm::{harmonize, parse, Register, Reharm, Song, Transform};
+use negative_harm::song::{Harmonic, Note, NoteKind, Version};
+use negative_harm::{harmonize, parse, to_gp5, Register, Reharm, Song, Transform};
 
 const IN_C: Reharm = Reharm::Negative { tonic: 0 };
 
@@ -583,4 +583,80 @@ fn unsupported_files_are_named() {
     let error = |data: &[u8]| parse(data).unwrap_err().to_string();
     assert!(error(b"ptab\x01\x00").contains("Power Tab 1.0"));
     assert!(error(&[0x1F, 0x8B, 8, 0]).contains("Power Tab Editor 2"));
+}
+
+// ---- Saving as Guitar Pro 5 ----
+
+/// Every struck note by track, measure and start: (string, fret, dead).
+fn struck(song: &Song) -> Vec<(usize, usize, i64, Vec<(usize, i32, bool)>)> {
+    let beats = song.beats.iter().filter(|b| {
+        b.duration > 0.0 && b.notes.iter().any(|n| n.kind != NoteKind::Tied)
+    });
+    let mut out: Vec<_> = beats
+        .map(|b| {
+            let dead = |n: &Note| n.kind == NoteKind::Dead;
+            let mut notes: Vec<_> =
+                b.notes.iter().map(|n| (n.string, if dead(n) { 0 } else { n.fret }, dead(n))).collect();
+            notes.sort();
+            (b.track, b.measure, (b.start * 1e6).round() as i64, notes)
+        })
+        .collect();
+    // Guitar Pro stores beats measure by measure, the others track by track.
+    out.sort();
+    out
+}
+
+fn as_gp5(data: &[u8]) -> (Song, Song) {
+    let song = parse(data).unwrap();
+    let harmonized = parse(&harmonize(data, &song, IN_C, Register::Follow)).unwrap();
+    let gp5 = parse(&to_gp5(&harmonized)).unwrap();
+    assert_eq!((gp5.version, gp5.trailing), (Version::Gp500, 0));
+    assert_eq!((gp5.title.as_str(), gp5.artist.as_str()), ("Song", "Artist"));
+    let tracks =
+        |s: &Song| s.tracks.iter().map(|t| (t.tuning.clone(), t.percussion)).collect::<Vec<_>>();
+    assert_eq!(tracks(&gp5), tracks(&harmonized));
+    assert_eq!(struck(&gp5), struck(&harmonized));
+    (harmonized, gp5)
+}
+
+#[test]
+fn power_tab_saved_as_gp5() {
+    const HAMMER: u16 = 0x08;
+    let bent = PtNote { symbols: vec![[0x40, 1, 0, b'e']], ..note(1, 8) };
+    let positions = [
+        c_major(),
+        vec![PtNote { flags: HAMMER, ..note(1, 5) }],
+        vec![note(1, 7)],
+        vec![bent],
+        vec![PtNote { flags: 0x40, ..note(2, 12) }],
+        vec![PtNote { flags: 0x02, ..note(0, 0) }],
+    ];
+    let (harmonized, gp5) = as_gp5(&power_tab(4, 0x10, &positions));
+    assert_eq!(gp5.key_sigs[0].accidentals, harmonized.key_sigs[0].accidentals);
+    let first = |s: &Song, i: usize| {
+        let mut played = s.beats.iter().filter(|b| b.track == 0 && !b.notes.is_empty());
+        played.nth(i).unwrap().notes[0].clone()
+    };
+    assert!(first(&gp5, 1).legato);
+    let points = |n: Note| n.bend.map(|b| b.points.iter().map(|p| p.1).collect::<Vec<_>>());
+    assert_eq!(points(first(&gp5, 3)), points(first(&harmonized, 3)));
+    assert_eq!(first(&gp5, 4).harmonic.is_some(), first(&harmonized, 4).harmonic.is_some());
+}
+
+#[test]
+fn tabit_saved_as_gp5() {
+    let c_major: Space =
+        &[(1, fret(3), 0), (2, fret(2), 0), (3, fret(0), 0), (4, fret(1), 0), (5, fret(0), 0)];
+    let hammered = [(5, fret(3), b'h')];
+    // Five sixteenths, which Guitar Pro writes as a quarter tied to a sixteenth.
+    let spaces: Vec<Space> =
+        vec![c_major, &[], &[], &[], &[], &[(0, MUTE, 0)], &[], &[], &hammered];
+    for version in [0x67, 0x72] {
+        let (_, gp5) = as_gp5(&tabit(version, 27, &spaces));
+        let mut guitar = gp5.beats.iter().filter(|b| b.track == 0 && b.voice == 0);
+        let first: Vec<_> = guitar.by_ref().take(2).collect();
+        assert_eq!((first[0].start, first[0].duration), (0.0, 1.0));
+        assert_eq!((first[1].start, first[1].duration), (1.0, 0.25));
+        assert!(first[1].notes.iter().all(|n| n.kind == NoteKind::Tied));
+    }
 }

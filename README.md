@@ -16,7 +16,7 @@ It offers negative harmony and six neo-Riemannian transformations, and reads the
 4. Choose a **register**:
    - **Stay close to the original octave** moves the mirror by octaves, preferably between phrases, to keep each part near where it was.
    - **Strict mirror** keeps one fixed axis per track (or per chord, for neo-Riemannian styles), so melodies are inverted exactly, as far as the instrument's range allows.
-5. Click **Harmonize and save as...**. The result is saved in the same format as the original.
+5. Click **Harmonize and save as...**. The file's own format is the default. For Power Tab and TabIt files, you can pick Guitar Pro 5 (`.gp5`) under **Save as type** to convert. Guitar Pro files are always saved as Guitar Pro.
 
 ## Styles
 
@@ -96,6 +96,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 - If several guitars share a Power Tab staff, the tuning of the first one is used.
 - Power Tab can't show a bend, release and second bend on one note. The second bend goes on the note tied to it, or is left out if there is none.
 - TabIt doesn't say how far a note marked `^` is bent, so those bends are left as they are.
+- Saving a Power Tab or TabIt file as Guitar Pro 5 keeps the tracks, tuning, rhythm, notes, ties, dead notes, hammer-ons, bends, harmonics and trills, and the first key signature. Tempo is set to 120, time signatures follow the length of each bar, and other effects, text and grace notes are left out. Slides become hammer-ons. Notes on an eighth string are dropped, since Guitar Pro 5 has at most seven.
 - Key and chord detection are estimates. Chords are reduced to major or minor triads, so ambiguous passages may not transform as you expect.
 
 ## Credits

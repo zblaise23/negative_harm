@@ -322,11 +322,11 @@ impl Parser<'_> {
             });
         }
         if gp5 {
-            // Alternate ending or a filler byte: one byte either way.
-            self.r.skip(1)?;
             if flags & 0x03 != 0 {
                 self.r.skip(4)?; // beaming
             }
+            // Alternate ending or a filler byte: one byte either way.
+            self.r.skip(1)?;
             self.r.skip(1)?; // triplet feel
         }
         Ok(())

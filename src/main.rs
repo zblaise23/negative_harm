@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 
 use eframe::egui;
 use negative_harm::{
-    detect_key, harmonize, harmony::NOTE_NAMES, parse, Key, Register, Reharm, Song, Transform,
-    EXTENSIONS,
+    detect_key, harmonize, harmony::NOTE_NAMES, parse, song::Version, to_gp5, Key, Register,
+    Reharm, Song, Transform, EXTENSIONS,
 };
 
 fn main() -> eframe::Result {
@@ -89,22 +89,40 @@ impl App {
 
     fn save(&mut self) {
         let Some(file) = &self.file else { return };
-        // The format can't change, so neither should the extension.
         let ext = file.path.extension().unwrap_or_default().to_string_lossy().into_owned();
         let stem = file.path.file_stem().unwrap_or_default().to_string_lossy();
         let (reharm, suffix) = match self.transform {
             None => (Reharm::Negative { tonic: self.tonic }, "negative".to_string()),
             Some(t) => (Reharm::NeoRiemannian(t), format!("neo-Riemannian {}", t.letter())),
         };
+        // The file's own format comes first, so it is the default.
         let mut dialog = rfd::FileDialog::new()
             .set_title("Save the harmonized file")
             .add_filter(format!(".{ext} file"), &[&ext])
             .set_file_name(format!("{stem} ({suffix}).{ext}"));
+        // Power Tab and TabIt files can also be converted to Guitar Pro 5.
+        let convertible = matches!(file.song.version, Version::PowerTab | Version::TabIt(_));
+        if convertible {
+            dialog = dialog.add_filter("Guitar Pro 5 (.gp5)", &["gp5"]);
+        }
         if let Some(dir) = file.path.parent() {
             dialog = dialog.set_directory(dir);
         }
         let Some(target) = dialog.save_file() else { return };
-        let out = harmonize(&file.data, &file.song, reharm, self.register);
+        // rfd does not report the chosen filter; the dialog puts its extension on the name.
+        let as_gp5 = convertible
+            && target.extension().is_some_and(|e| e.eq_ignore_ascii_case("gp5"));
+        let mut out = harmonize(&file.data, &file.song, reharm, self.register);
+        if as_gp5 {
+            // Read the harmonized file back, and write that as Guitar Pro.
+            match parse(&out) {
+                Ok(song) => out = to_gp5(&song),
+                Err(e) => {
+                    self.message = Some((format!("Could not convert to Guitar Pro: {e}"), true));
+                    return;
+                }
+            }
+        }
         self.message = Some(match std::fs::write(&target, out) {
             Ok(()) => (format!("Saved {}", target.display()), false),
             Err(e) => (format!("Could not save the file: {e}"), true),
